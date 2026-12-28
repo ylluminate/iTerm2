@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 from typing import TYPE_CHECKING
 
 from .rpc import async_end_transaction, async_start_transaction
@@ -40,10 +42,24 @@ class Transaction:
     async def __aenter__(self) -> None:
         # pylint: disable=global-statement
         global gCURRENT_TRANSACTION
+        set_current = False
         if not gCURRENT_TRANSACTION:
             gCURRENT_TRANSACTION = self
+            set_current = True
 
-        await async_start_transaction(self.connection)
+        try:
+            await async_start_transaction(self.connection)
+        except asyncio.CancelledError:
+            if set_current:
+                with contextlib.suppress(Exception):
+                    await async_end_transaction(self.connection)
+                if gCURRENT_TRANSACTION == self:
+                    gCURRENT_TRANSACTION = None
+            raise
+        except Exception:
+            if set_current and gCURRENT_TRANSACTION == self:
+                gCURRENT_TRANSACTION = None
+            raise
 
     async def __aexit__(
         self,
@@ -51,10 +67,14 @@ class Transaction:
         exc: BaseException | None,
         _tb: types.TracebackType | None,
     ) -> None:
-        await async_end_transaction(self.connection)
-
         # pylint: disable=global-statement
         global gCURRENT_TRANSACTION
+        try:
+            await async_end_transaction(self.connection)
+        except Exception:
+            if gCURRENT_TRANSACTION == self:
+                gCURRENT_TRANSACTION = None
+            raise
         if gCURRENT_TRANSACTION == self:
             gCURRENT_TRANSACTION = None
 
