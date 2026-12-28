@@ -86,6 +86,7 @@ class SubSelection:
         sub_selection = api_pb2.SubSelection()
         sub_selection.windowed_coord_range.CopyFrom(self.__windowed_coord_range.proto)
         sub_selection.selection_mode = SelectionMode.to_proto_value(self.__mode)
+        sub_selection.connected = self.__connected
         return sub_selection
 
     @property
@@ -178,7 +179,7 @@ class Selection:
 
     async def _async_get_content_in_range(
         self, connection: Connection, session_id: str, coord_range: WindowedCoordRange
-    ):
+    ) -> str:
         """Returns the string in the given range."""
         result = await async_get_screen_contents(connection, session_id, coord_range)
         # pylint: disable=no-member
@@ -195,6 +196,9 @@ class Selection:
                 if line.hard_eol:
                     built_string += "\n"
             return built_string
+        raise RPCException(
+            api_pb2.GetBufferResponse.Status.Name(result.get_buffer_response.status)
+        )
 
     async def async_get_string(
         self, connection: Connection, session_id: str, width: int
@@ -217,7 +221,6 @@ class Selection:
             content = await self._async_get_content_in_range(
                 connection, session_id, coord_range
             )
-            assert content is not None
             nonlocal result
             result += content
             if eol and not content.endswith("\n"):
