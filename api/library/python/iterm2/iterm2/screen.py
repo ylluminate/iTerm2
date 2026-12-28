@@ -399,6 +399,8 @@ class LineContents:
         :returns: A string giving the contents of the cell at that index, or
             empty string if none.
         """
+        if x < 0 or x >= len(self.__length_of_cell):
+            return ""
         offset = self.__offset_of_cell[x]
         limit = offset + self.__length_of_cell[x]
         return self.__proto.text[offset:limit]
