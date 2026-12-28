@@ -157,6 +157,37 @@ class TestFrame:
         assert frame.size.width == 30
         assert frame.size.height == 40
 
+    def test_default_origin_and_size_are_not_shared_across_instances(self):
+        """Mutating one default Frame must not corrupt subsequent Frame defaults."""
+        first = Frame()
+        first.load_from_dict(
+            {"origin": {"x": 11, "y": 22}, "size": {"width": 33, "height": 44}}
+        )
+
+        second = Frame()
+        assert second.origin.x == 0
+        assert second.origin.y == 0
+        assert second.size.width == 0
+        assert second.size.height == 0
+        assert first.origin is not second.origin
+        assert first.size is not second.size
+
+    def test_partial_default_origin_and_size_are_not_shared(self):
+        """Omitting only origin or only size still allocates fresh instances."""
+        default_size_a = Frame(origin=Point(1, 2))
+        default_size_a.size.width = 77
+        default_size_b = Frame(origin=Point(3, 4))
+        assert default_size_b.size.width == 0
+        assert default_size_b.size.height == 0
+        assert default_size_a.size is not default_size_b.size
+
+        default_origin_a = Frame(size=Size(5, 6))
+        default_origin_a.origin.x = 88
+        default_origin_b = Frame(size=Size(7, 8))
+        assert default_origin_b.origin.x == 0
+        assert default_origin_b.origin.y == 0
+        assert default_origin_a.origin is not default_origin_b.origin
+
     def test_dict(self):
         """Test Frame dict property."""
         frame = Frame(Point(1, 2), Size(3, 4))

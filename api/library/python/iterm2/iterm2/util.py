@@ -155,10 +155,10 @@ class Point:
 class Frame:
     """Describes a bounding rectangle. 0,0 is the bottom left coordinate."""
 
-    def __init__(self, origin: Point = Point(0, 0), size: Size = Size(0, 0)) -> None:
+    def __init__(self, origin: Point | None = None, size: Size | None = None) -> None:
         """Constructs a new frame."""
-        self.__origin = origin
-        self.__size = size
+        self.__origin = Point(0, 0) if origin is None else origin
+        self.__size = Size(0, 0) if size is None else size
 
     def __repr__(self):
         return f"<Frame origin={self.origin} size={self.size}>"
