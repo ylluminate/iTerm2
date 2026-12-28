@@ -487,69 +487,76 @@ class Connection:
         """
         done = False
         result: _T
-        while not done:
+        try:
             # Set ITERM2_COOKIE and ITERM2_KEY if needed by making an
             # Applescript request. This cookie might be stale, but we'll try it
             # optimstically.
             have_fresh_cookie = self.authenticate(False)
 
-            try:
-                async with self._get_connect_coro() as websocket:
-                    done = True
-                    self.websocket = websocket
-                    # pylint: disable=broad-except
-                    try:
-                        result = await coro(self)
-                    except Exception as _err:  # noqa: BLE001
-                        traceback.print_exc()
-                        sys.exit(1)
-                return result
-            except InvalidStatusCode as exception:
-                if exception.status_code == 401:
-                    # Auth failure.
-                    if retry:
-                        # Sleep and try to authenticate until successful.
-                        while not have_fresh_cookie:
-                            await sleep(0.5)
-                            have_fresh_cookie = self.authenticate(True)
-                    else:
-                        # Not retrying forever.
-                        if have_fresh_cookie:
-                            # Welp, that shoulda worked. Give up.
-                            raise
+            while not done:
+                try:
+                    async with self._get_connect_coro() as websocket:
+                        done = True
+                        self.websocket = websocket
+                        # pylint: disable=broad-except
+                        try:
+                            result = await coro(self)
+                        except Exception as _err:  # noqa: BLE001
+                            traceback.print_exc()
+                            sys.exit(1)
+                    return result
+                except InvalidStatusCode as exception:
+                    if exception.status_code == 401:
+                        # Auth failure.
+                        if retry:
+                            # Sleep and try to authenticate until successful.
+                            have_fresh_cookie = False
+                            while not have_fresh_cookie:
+                                await sleep(0.5)
+                                have_fresh_cookie = self.authenticate(True)
+                        else:
+                            # Not retrying forever.
+                            if have_fresh_cookie:
+                                # Welp, that shoulda worked. Give up.
+                                raise
 
-                        # Prepare the second and final attempt.
-                        self._remove_auth()
-                        have_fresh_cookie = self.authenticate(True)
-                        if not have_fresh_cookie:
-                            # Failed to get a cookie. Give up.
-                            raise
-                elif exception.status_code == 406:
+                            # Prepare the second and final attempt.
+                            self._remove_auth()
+                            have_fresh_cookie = self.authenticate(True)
+                            if not have_fresh_cookie:
+                                # Failed to get a cookie. Give up.
+                                raise
+                    elif exception.status_code == 406:
+                        print(
+                            "This version of the iterm2 module is too old "
+                            + "for the current version of iTerm2. Please upgrade."
+                        )
+                        sys.exit(1)
+                        raise
+                    else:
+                        raise
+                except websockets.exceptions.InvalidMessage:
+                    # This is a temporary workaround for this issue:
+                    #
+                    # https://gitlab.com/gnachman/iterm2/issues/7681#note_163548399
+                    # https://github.com/aaugustin/websockets/issues/604
+                    #
+                    # I'm leaving the print statement in because I'm worried this
+                    # might have unexpected consequences, as InvalidMessage is
+                    # certainly not very specific.
                     print(
-                        "This version of the iterm2 module is too old "
-                        + "for the current version of iTerm2. Please upgrade."
+                        "websockets.connect failed with InvalidMessage. " + "Retrying."
                     )
-                    sys.exit(1)
-                    raise
-                else:
-                    raise
-            except websockets.exceptions.InvalidMessage:
-                # This is a temporary workaround for this issue:
-                #
-                # https://gitlab.com/gnachman/iterm2/issues/7681#note_163548399
-                # https://github.com/aaugustin/websockets/issues/604
-                #
-                # I'm leaving the print statement in because I'm worried this
-                # might have unexpected consequences, as InvalidMessage is
-                # certainly not very specific.
-                print("websockets.connect failed with InvalidMessage. " + "Retrying.")
-            except (ConnectionRefusedError, OSError):
-                # https://github.com/aaugustin/websockets/issues/593
-                if retry:
-                    await sleep(0.5)
-                else:
-                    print(
-                        """
+                    have_fresh_cookie = self.authenticate(True)
+                except (ConnectionRefusedError, OSError):
+                    # https://github.com/aaugustin/websockets/issues/593
+                    if retry:
+                        await sleep(0.5)
+                        if not have_fresh_cookie:
+                            have_fresh_cookie = self.authenticate(False)
+                    else:
+                        print(
+                            """
 There was a problem connecting to iTerm2.
 
 Please check the following:
@@ -562,19 +569,19 @@ raising an exception, pass retry=true to run_until_complete()
 or run_forever().
 
 """,
-                        file=sys.stderr,
-                    )
-                    path = self._unix_domain_socket_path()
-                    exists = os.path.exists(path)
-                    if exists:
-                        print(
-                            f"If you have downgraded from iTerm2 3.3.12+ to an older version, you must\nmanually delete the file at {path}.\n",
                             file=sys.stderr,
                         )
-                    done = True
-                    raise ConnectionRefusedError("Problem connecting to iTerm2")
-            finally:
-                self._remove_auth()
+                        path = self._unix_domain_socket_path()
+                        exists = os.path.exists(path)
+                        if exists:
+                            print(
+                                f"If you have downgraded from iTerm2 3.3.12+ to an older version, you must\nmanually delete the file at {path}.\n",
+                                file=sys.stderr,
+                            )
+                        done = True
+                        raise ConnectionRefusedError("Problem connecting to iTerm2")
+        finally:
+            self._remove_auth()
         # The loop only ends without returning when done was set, which
         # happens just before coro runs; coro either produced result or the
         # process exited. This is reached when closing the websocket raised
