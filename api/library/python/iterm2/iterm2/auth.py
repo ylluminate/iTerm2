@@ -36,10 +36,22 @@ class AppKitApplescriptRunner:
         return self._value[0] is None
 
     def get_error(self):
-        return self._value[1]["NSAppleScriptErrorNumber"]
+        err = self._value[1]
+        if err is None:
+            return None
+        code = err.get("NSAppleScriptErrorNumber")
+        return int(code) if code is not None else None
 
     def get_error_reason(self):
-        return self._value[1]["NSAppleScriptErrorBriefMessage"]
+        err = self._value[1]
+        if not err:
+            return "AppleScript execution failed"
+        reason = err.get("NSAppleScriptErrorBriefMessage") or err.get(
+            "NSAppleScriptErrorMessage"
+        )
+        if reason:
+            return str(reason)
+        return str(err)
 
 
 class CommandLineApplescriptRunner:
@@ -66,11 +78,19 @@ class CommandLineApplescriptRunner:
 
     def get_error(self):
         result = re.search(r" \(((?:-?)[0-9]+)\)$", self._error)
-        return result.group(1)
+        if result is None:
+            return None
+        return int(result.group(1))
 
     def get_error_reason(self):
-        result = re.search(r"^[0-9]+:[0-9]+: (.*) \((?:-)?[0-9]+\)$", self._error)
-        return result.group(1)
+        result = re.search(
+            r"^[0-9]+:[0-9]+: (.*) \((?:-)?[0-9]+\)$", self._error, re.DOTALL
+        )
+        if result is not None:
+            return result.group(1)
+        if self._error:
+            return self._error
+        return f"osascript exited with status {self._returncode}"
 
 
 def get_script_name():
@@ -87,6 +107,16 @@ def get_script_name():
     return name
 
 
+def _escape_applescript_string(value: str) -> str:
+    return (
+        value.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\r", "\\r")
+        .replace("\n", "\\n")
+        .replace("\t", "\\t")
+    )
+
+
 def _applescript_target():
     """Returns the AppleScript application clause for cookie requests.
 
@@ -95,7 +125,7 @@ def _applescript_target():
     """
     path = os.environ.get("IT2_APP_PATH")
     if path:
-        escaped = path.replace("\\", "\\\\").replace('"', '\\"')
+        escaped = _escape_applescript_string(path)
         return f'application "{escaped}"'
     return 'application "iTerm2"'
 
@@ -113,18 +143,22 @@ def request_cookie_and_key(launch_if_needed: bool, myname: str | None, runner_cl
             """
         )
         runner.execute()
+        if runner.has_error():
+            raise AuthenticationException(runner.get_error_reason())
         is_running = runner.get_string()
         if is_running == "no":
             raise AuthenticationException("iTerm2 not running")
     justName = myname
     if justName is None:
         justName = get_script_name()
+    escaped_name = _escape_applescript_string(str(justName))
     runner = runner_class(
-        f"tell {target} to request cookie and key " + f'for app named "{justName}"'
+        f'tell {target} to request cookie and key for app named "{escaped_name}"'
     )
     runner.execute()
     if runner.has_error():
-        if runner.get_error() == -2740 or runner.get_error() == -2741:
+        error_code = runner.get_error()
+        if error_code == -2740 or error_code == -2741:
             raise AuthenticationException("iTerm2 version too old")
 
         reason = runner.get_error_reason()
@@ -195,7 +229,10 @@ def authenticate(launch_if_needed: bool = False, myname: str | None = None) -> b
         cookie_and_key = request_cookie_and_key(
             launch_if_needed, myname, CommandLineApplescriptRunner
         )
-    cookie, key = cookie_and_key.split(" ")
+    parts = cookie_and_key.split(" ")
+    if len(parts) != 2 or not parts[0] or not parts[1]:
+        raise AuthenticationException("Invalid cookie and key returned by iTerm2")
+    cookie, key = parts
     os.environ["ITERM2_COOKIE"] = cookie
     os.environ["ITERM2_KEY"] = key
     return True
